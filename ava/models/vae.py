@@ -229,6 +229,7 @@ class VAE(nn.Module):
 		u = F.relu(self.fc32(x))
 		u = self.fc42(u).unsqueeze(-1) # Last dimension is rank \Sigma = 1.
 		d = F.relu(self.fc33(x))
+		#d = torch.exp(self.fc43(d)) + 1e-3  # d must be positive.
 		d = torch.exp(self.fc43(d)) # d must be positive.
 		return mu, u, d
 
@@ -439,6 +440,7 @@ class VAE(nn.Module):
 		state['optimizer_state'] = self.optimizer.state_dict()
 		state['loss'] = self.loss
 		state['z_dim'] = self.z_dim
+		state['model_precision'] = self.model_precision  # DL: added to read in VAE_from_checkpoint
 		state['epoch'] = self.epoch
 		state['lr'] = self.lr
 		state['save_dir'] = self.save_dir
@@ -545,6 +547,18 @@ class VAE(nn.Module):
 			latent[i:i+len(mu)] = mu
 			i += len(mu)
 		return latent
+
+
+def VAE_from_checkpoint(checkpoint_fn, save_dir=None, model_precision=10):
+	# DL: Read some parameters from a stored checkpoint and create a compatible VAE model
+	cp = torch.load(checkpoint_fn, map_location=torch.device('cpu'))
+	if 'model_precision' in cp.keys():
+		model_precision = cp['model_precision']  # In the original code, model_precision is not stored with the state 
+	if save_dir is None:
+		save_dir = cp['save_dir']
+	model = VAE(save_dir=save_dir, z_dim=cp['z_dim'], model_precision=model_precision)
+	model.load_state(checkpoint_fn)
+	return model
 
 
 

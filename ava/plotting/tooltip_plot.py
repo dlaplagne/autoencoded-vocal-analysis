@@ -98,9 +98,11 @@ def tooltip_plot(embedding, images, output_dir='temp', num_imgs=10000, title="",
 				y=embedding[num_imgs:,1],
 			)
 		)
-	p = figure(plot_width=800, plot_height=600, title=title)
-	p.scatter('x', 'y', size=3, fill_color='blue', fill_alpha=0.1, source=source2)
-	tooltip_points = p.scatter('x', 'y', size=5, fill_color='red', source=source)
+#	p = figure(plot_width=800, plot_height=600, title=title)
+	p = figure(width=800, height=600, title=title) #DL: plot_width appears to be depercated
+#	p.scatter('x', 'y', size=3, fill_color='blue', fill_alpha=0.1, source=source2)
+	p.scatter('x', 'y', size=3, fill_color='blue', fill_alpha=0.1, line_alpha=0.2, source=source2)  # DL
+	tooltip_points = p.scatter('x', 'y', size=5, fill_color='red', fill_alpha=0.3, line_alpha=0.4, source=source) # DL
 	hover = HoverTool(
 			renderers=[tooltip_points],
 			tooltips="""

@@ -8,7 +8,8 @@ __date__ = "August 2019 - October 2020"
 import numpy as np
 import warnings
 from scipy.signal import stft
-from scipy.interpolate import interp2d
+#from scipy.interpolate import interp2d
+from scipy.interpolate import RegularGridInterpolator
 
 
 EPSILON = 1e-12
@@ -62,9 +63,11 @@ def get_spec(t1, t2, audio, p, fs=32000, target_freqs=None, target_times=None, \
 		message = "Found segment longer than max_dur: " + str(t2-t1) + \
 				"s, max_dur = " + str(max_dur) + "s"
 		warnings.warn(message)
+	
 	s1, s2 = int(round(t1*fs)), int(round(t2*fs))
 	assert s1 < s2, "s1: " + str(s1) + " s2: " + str(s2) + " t1: " + str(t1) + \
 			" t2: " + str(t2)
+	
 	# Get a spectrogram and define the interpolation object.
 	temp = min(len(audio),s2) - max(0,s1)
 	if temp < p['nperseg'] or s2 <= 0 or s1 >= len(audio):
@@ -75,19 +78,26 @@ def get_spec(t1, t2, audio, p, fs=32000, target_freqs=None, target_times=None, \
 			temp_audio = temp_audio - np.mean(temp_audio)
 		f, t, spec = stft(temp_audio, fs=fs, nperseg=p['nperseg'], \
 				noverlap=p['noverlap'])
+	
 	t += max(0,t1)
 	spec = np.log(np.abs(spec) + EPSILON)
-	interp = interp2d(t, f, spec, copy=False, bounds_error=False, \
-		fill_value=fill_value)
+	
+	# --- UPDATED INTERPOLATION LOGIC ---
+	# RegularGridInterpolator expects ((row_coords, col_coords), data)
+	# Spectrogram 'spec' is shape (freqs, times), so we pass ((f, t), spec)
+	interp = RegularGridInterpolator((f, t), spec, bounds_error=False, fill_value=fill_value)
+
 	# Define target frequencies.
 	if target_freqs is None:
 		if p['mel']:
+			# Assuming _mel and _inv_mel are defined elsewhere in your scope
 			target_freqs = np.linspace(_mel(p['min_freq']), \
 					_mel(p['max_freq']), p['num_freq_bins'])
 			target_freqs = _inv_mel(target_freqs)
 		else:
 			target_freqs = np.linspace(p['min_freq'], p['max_freq'], \
 					p['num_freq_bins'])
+	
 	# Define target times.
 	if target_times is None:
 		duration = t2 - t1
@@ -95,18 +105,23 @@ def get_spec(t1, t2, audio, p, fs=32000, target_freqs=None, target_times=None, \
 			duration = np.sqrt(duration * max_dur) # stretched duration
 		shoulder = 0.5 * (max_dur - duration)
 		target_times = np.linspace(t1-shoulder, t2+shoulder, p['num_time_bins'])
+	
 	# Then interpolate.
-	interp_spec = interp(target_times, target_freqs, assume_sorted=True)
-	spec = interp_spec
+	# We pass a tuple ((new_rows, new_cols)) to evaluate on a 2D grid.
+	# Result will match shape (len(target_freqs), len(target_times))
+	spec = interp((target_freqs[:, None], target_times[None, :]))
+
 	# Normalize.
 	spec -= p['spec_min_val']
 	spec /= (p['spec_max_val'] - p['spec_min_val'])
 	spec = np.clip(spec, 0.0, 1.0)
+	
 	# Within-syllable normalize.
 	if p['within_syll_normalize']:
 		spec -= np.quantile(spec, p['normalize_quantile'])
 		spec[spec<0.0] = 0.0
 		spec /= np.max(spec) + EPSILON
+		
 	return spec, True
 
 

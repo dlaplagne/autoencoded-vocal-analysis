@@ -100,7 +100,7 @@ def get_window_partition(audio_dirs, roi_dirs, split=0.8, shuffle=True, \
 
 
 def get_fixed_window_data_loaders(partition, p, batch_size=64, \
-	shuffle=(True, False), num_workers=4, min_spec_val=None):
+	shuffle=(True, False), num_workers=4, min_spec_val=None, dataset_length=2048):    # DL: added dataset_length
 	"""
 	Get DataLoaders for training and testing: fixed-duration shotgun VAE
 
@@ -126,7 +126,7 @@ def get_fixed_window_data_loaders(partition, p, batch_size=64, \
 	"""
 	train_dataset = FixedWindowDataset(partition['train']['audio'], \
 			partition['train']['rois'], p, transform=numpy_to_tensor, \
-			min_spec_val=min_spec_val)
+			dataset_length=dataset_length, min_spec_val=min_spec_val)  # DL: added dataset_length 
 	train_dataloader = DataLoader(train_dataset, batch_size=batch_size, \
 			shuffle=shuffle[0], num_workers=num_workers)
 	if not partition['test']:
@@ -279,7 +279,7 @@ class FixedWindowDataset(Dataset):
 			Number of syllables in each file. Defaults to ``100``.
 		"""
 		if not os.path.exists(save_dir):
-			os.mkdir(save_dir)
+			os.makedirs(save_dir)  #DL: changed from mkdir
 		for write_file_num in range(num_files):
 			specs, file_indices, _, _ = \
 					self.__getitem__(np.arange(sylls_per_file), \
@@ -295,7 +295,7 @@ class FixedWindowDataset(Dataset):
 
 
 def get_warped_window_data_loaders(audio_dirs, p, batch_size=64, num_workers=4,\
-	load_warp=False, warp_fn=None, warp_params={}, warp_type='spectrogram'):
+	load_warp=False, warp_fn=None, warp_params={}, warp_type='spectrogram', dataset_length=2048):      # DL: added dataset_length
 	"""
 	Get DataLoaders for training and testing: warped shotgun VAE
 
@@ -348,7 +348,8 @@ def get_warped_window_data_loaders(audio_dirs, p, batch_size=64, num_workers=4,\
 	# Make the Dataset and DataLoader.
 	dataset = WarpedWindowDataset(audio_fns, p, \
 		transform=numpy_to_tensor, load_warp=load_warp, warp_fn=warp_fn, \
-		warp_params=warp_params, warp_type=warp_type)
+		warp_params=warp_params, warp_type=warp_type, \
+		dataset_length=dataset_length)  # DL: added dataset_length 
 	dataloader = DataLoader(dataset, batch_size=batch_size, shuffle=True, \
 		num_workers=num_workers)
 	return {'train': dataloader, 'test': dataloader}
@@ -401,7 +402,7 @@ class WarpedWindowDataset(Dataset):
 		"""
 		assert type(p) == type({})
 		assert warp_type in ['amplitude', 'spectrogram', 'null']
-		self.audio_filenames = sorted(audio_filenames)
+		self.audio_filenames = audio_filenames  #sorted(audio_filenames)  #DL: do not sort the filenames. This can mess up the alignment with hand-made warp files
 		with warnings.catch_warnings():
 			warnings.filterwarnings("ignore", category=WavFileWarning)
 			self.audio = [wavfile.read(fn)[1] for fn in self.audio_filenames]
@@ -415,7 +416,8 @@ class WarpedWindowDataset(Dataset):
 		self.warp_params = {**DEFAULT_WARP_PARAMS, **warp_params}
 		self._compute_warp(load_warp=load_warp, save_warp=save_warp, \
 				warp_type=warp_type)
-		self.window_frac = self.p['window_length'] / self.template_dur
+		self.multi_template = type(self.template_dur) is np.ndarray		#DL if the template_dur in the warp file is an array, it is collecting results from different independent warpings
+		self.window_frac = self.p['window_length'] / self.template_dur   #DL window_frac will be an array if template_dur is one
 
 
 	def __len__(self):
@@ -447,7 +449,7 @@ class WarpedWindowDataset(Dataset):
 			Number of spectrograms to write per file. Defaults to `100`.
 		"""
 		if save_dir != '' and not os.path.exists(save_dir):
-			os.mkdir(save_dir)
+			os.makedirs(save_dir)   #DL: changed from mkdir
 		for write_file_num in range(num_files):
 			specs = self.__getitem__(np.arange(sylls_per_file),
 					seed=write_file_num)
@@ -505,7 +507,7 @@ class WarpedWindowDataset(Dataset):
 					'x_knots' : self.x_knots,
 					'y_knots' : self.y_knots,
 					'template_dur' : self.template_dur,
-					'audio_filenames' : self.audio_filenames,
+					'audio_filenames' : self.audio_filenames, 
 					'warp_params': self.warp_params,
 				}
 				np.save(self.warp_fn, to_save)
@@ -558,7 +560,7 @@ class WarpedWindowDataset(Dataset):
 					)
 		# Otherwise, first make the spectrograms.
 		specs, amps, template_dur = _get_specs_and_amplitude_traces(self.audio,\
-				self.fs, self.p)
+				self.fs, self.p)  #DL corrected placing specs first
 		self.template_dur = template_dur
 		# Then warp.
 		model = PiecewiseWarping(**self.warp_params)
@@ -580,9 +582,8 @@ class WarpedWindowDataset(Dataset):
 				'y_knots' : self.y_knots,
 				'template_dur' : self.template_dur,
 				'audio_filenames' : self.audio_filenames,
-				'amplitude_traces': amps,
 				'warp_params': self.warp_params,
-			}
+			}   				#'amplitude_traces': amps,   # DL: this holds the specs by mistake and is never used
 			np.save(self.warp_fn, to_save)
 
 
@@ -617,16 +618,22 @@ class WarpedWindowDataset(Dataset):
 			while True:
 				# First find the file, then the ROI.
 				file_index = np.random.randint(len(self.audio))
+				if self.multi_template:  #DL
+					template_dur=self.template_dur[file_index]
+					window_frac=self.window_frac[file_index]
+				else:
+					template_dur=self.template_dur
+					window_frac=self.window_frac
 				# Then choose a chunk of audio uniformly at random.
 				start_t = self.start_q + np.random.rand() * \
-						(self.stop_q - self.start_q - self.window_frac)
-				stop_t = start_t + self.window_frac
+						(self.stop_q - self.start_q - window_frac)
+				stop_t = start_t + window_frac
 				t_vals = np.linspace(start_t, stop_t, self.p['num_time_bins'])
 				# Inverse warp.
 				target_ts = self._get_unwarped_times(t_vals, file_index)
-				target_ts *= self.template_dur
+				target_ts *= template_dur
 				# Then make a spectrogram.
-				spec, flag = self.p['get_spec'](0.0, self.template_dur, \
+				spec, flag = self.p['get_spec'](0.0, template_dur, \
 						self.audio[file_index], self.p, fs=self.fs, \
 						max_dur=None, target_times=target_ts)
 				assert flag
@@ -657,15 +664,21 @@ class WarpedWindowDataset(Dataset):
 			Spectrogram.
 		"""
 		file_index = self.audio_filenames.index(query_filename)
+		if self.multi_template:  #DL
+			template_dur=self.template_dur[file_index]
+			window_frac=self.window_frac[file_index]
+		else:
+			template_dur=self.template_dur
+			window_frac=self.window_frac
 		start_t = self.start_q + quantile * \
-				(self.stop_q - self.start_q - self.window_frac)
-		stop_t = start_t + self.window_frac
+				(self.stop_q - self.start_q - window_frac)
+		stop_t = start_t + window_frac
 		t_vals = np.linspace(start_t, stop_t, self.p['num_time_bins'])
 		# Inverse warp.
 		target_ts = self._get_unwarped_times(t_vals, file_index)
-		target_ts *= self.template_dur
+		target_ts *= template_dur
 		# Then make a spectrogram.
-		spec, flag = self.p['get_spec'](0.0, self.template_dur, \
+		spec, flag = self.p['get_spec'](0.0, template_dur, \
 				self.audio[file_index], self.p, fs=self.fs, \
 				max_dur=None, target_times=target_ts)
 		assert flag
@@ -689,12 +702,16 @@ class WarpedWindowDataset(Dataset):
 			Spectrogram.
 		"""
 		file_index = self.audio_filenames.index(query_filename)
+		if self.multi_template:  #DL
+			template_dur=self.template_dur[file_index]
+		else:
+			template_dur=self.template_dur
 		t_vals = np.linspace(self.start_q, self.stop_q, time_bins)
 		# Inverse warp.
 		target_ts = self._get_unwarped_times(t_vals, file_index)
-		target_ts *= self.template_dur
+		target_ts *= template_dur
 		# Then make a spectrogram.
-		spec, flag = self.p['get_spec'](0.0, self.template_dur, \
+		spec, flag = self.p['get_spec'](0.0, template_dur, \
 				self.audio[file_index], self.p, fs=self.fs, \
 				max_dur=None, target_times=target_ts)
 		assert flag

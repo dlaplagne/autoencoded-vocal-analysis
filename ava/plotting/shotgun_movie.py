@@ -29,7 +29,7 @@ import torch
 from torch.utils.data import Dataset, DataLoader
 import warnings
 
-from ava.models.vae import VAE
+from ava.models.vae import VAE, VAE_from_checkpoint
 
 
 
@@ -115,7 +115,8 @@ def shotgun_movie_DC(dc, audio_file, p, method='spectrogram_correlation', \
 		# Make a DataLoader out of these spectrograms.
 		loader = DataLoader(SimpleDataset(specs))
 		# Get latent means.
-		model = VAE()
+		#model = VAE()
+		model = VAE_from_checkpoint(dc.model_filename)  # DL
 		model.load_state(dc.model_filename)
 		latent = model.get_latent(loader)
 	if method == 'latent_nn':

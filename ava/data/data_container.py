@@ -30,11 +30,11 @@ import torch
 import umap
 import warnings
 
-from ava.models.vae import VAE
+from ava.models.vae import VAE, VAE_from_checkpoint  # DL
 from ava.models.vae_dataset import get_syllable_partition, \
 		get_syllable_data_loaders
 from ava.models.utils import get_hdf5s_from_dir
-
+import joblib #DL
 
 AUDIO_FIELDS = ['audio']
 FILENAME_FIELDS = ['sap_time']
@@ -231,7 +231,7 @@ class DataContainer():
 
 	def __init__(self, audio_dirs=None, segment_dirs=None, spec_dirs=None, \
 		feature_dirs=None, projection_dirs=None, plots_dir='', \
-		model_filename=None, template_dir=None, verbose=True):
+		model_filename=None, template_dir=None, verbose=True, umap_params=None):
 		self.audio_dirs = audio_dirs
 		self.segment_dirs = segment_dirs
 		self.spec_dirs = spec_dirs
@@ -242,6 +242,7 @@ class DataContainer():
 		self.template_dir = template_dir
 		self.verbose = verbose
 		self.sylls_per_file = None # syllables in each hdf5 file in spec_dirs
+		self.umap_params = umap_params  # DL: gambiarra to change umap parameters
 		self.fields = self._check_for_fields()
 		if self.plots_dir not in [None, ''] and \
 					not os.path.exists(self.plots_dir):
@@ -457,8 +458,9 @@ class DataContainer():
 		# Load the model, making sure to get z_dim correct.
 		map_loc = 'cuda' if torch.cuda.is_available() else 'cpu'
 		z_dim = torch.load(self.model_filename, map_location=map_loc)['z_dim']
-		model = VAE(z_dim=z_dim)
-		model.load_state(self.model_filename)
+		#model = VAE(z_dim=z_dim)
+		#model.load_state(self.model_filename)
+		model = VAE_from_checkpoint(self.model_filename, save_dir=None, model_precision=10)  # DL
 		# For each directory...
 		all_latent = []
 		for i in range(len(self.spec_dirs)):
@@ -516,8 +518,20 @@ class DataContainer():
 		# Get latent means.
 		latent_means = self.request('latent_means')
 		# UMAP them.
-		transform = umap.UMAP(n_components=2, n_neighbors=20, min_dist=0.1, \
-				metric='euclidean', random_state=42)
+		n_components=2; n_neighbors=20; min_dist=0.1; metric='euclidean'; random_state=42
+		if not self.umap_params is None:  # DL: use different parameters, set when creating the DataContainer 
+			print(f'Using umap_params: {self.umap_params}')
+			n_components=self.umap_params['n_components']
+			n_neighbors=self.umap_params['n_neighbors']
+			min_dist=self.umap_params['min_dist']
+			metric=self.umap_params['metric']
+			random_state=self.umap_params['random_state']
+		else:
+			print('No umap_params defined... running UMAP with default parameters')
+#		transform = umap.UMAP(n_components=2, n_neighbors=20, min_dist=0.1, \
+#				metric='euclidean', random_state=42)
+		transform = umap.UMAP(n_components=n_components, n_neighbors=n_neighbors, min_dist=min_dist, \
+				metric=metric, random_state=random_state)
 		if self.verbose:
 			print("Running UMAP... (n="+str(len(latent_means))+")")
 		# https://github.com/lmcinnes/umap/issues/252
@@ -532,6 +546,7 @@ class DataContainer():
 			print("\tDone.")
 		# Write to files.
 		self._write_projection("latent_mean_umap", embedding)
+		joblib.dump(transform, os.path.join(self.projection_dirs[0],'umap_model.job'))  #DL: save the umap transformer to be able to project new data to it later
 		return embedding
 
 
